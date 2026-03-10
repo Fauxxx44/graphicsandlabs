@@ -1,0 +1,8 @@
+.19045 [2026-03-10 14:17:05Z] [MSAL:0002]	WARNING	GetPlatformPropertiesFromStorage:2054	No account found in cache.
+True MSAL 4.69.1.0 MSAL.NetCore .NET 8.0.24 Microsoft Windows 10.0.19045 [2026-03-10 14:17:05Z] [MSAL:0002]	ERROR  	ErrorInternalImpl:134	Created an error: 7rhah, StatusInternal::InteractionRequired, InternalEvent::None, Error Code 3399614467, Context 'V2Error: invalid_grant AADSTS700082: The refresh token has expired due to inactivity. The token was issued on 2025-06-05T18:59:16.3376695Z and was inactive for 90.00:00:00. Trace ID: 5a3a830b-ceb1-4d8b-abe6-86c64a3c8d00 Correlation ID: f1d12368-6338-4f4b-b385-4ae3078335ea Timestamp: 2026-03-10 14:17:02Z'
+True MSAL 4.69.1.0 MSAL.NetCore .NET 8.0.24 Microsoft Windows 10.0.19045 [2026-03-10 14:17:05Z] [RuntimeBroker] failed_to_acquire_token_silently_from_broker WAM Error  
+ Error Code: 3399614467 
+ Error Message: V2Error: invalid_grant AADSTS700082: The refresh token has expired due to inactivity. The token was issued on 2025-06-05T18:59:16.3376695Z and was inactive for 90.00:00:00. Trace ID: 5a3a830b-ceb1-4d8b-abe6-86c64a3c8d00 Correlation ID: f1d12368-6338-4f4b-b385-4ae3078335ea Timestamp: 2026-03-10 14:17:02Z 
+ Internal Error Code: 558133255 
+
+True MSAL 4.69.1.0 MSAL.NetCore .NET 8
