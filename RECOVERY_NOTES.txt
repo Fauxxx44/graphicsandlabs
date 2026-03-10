@@ -1,0 +1,5 @@
+﻿Recovered automatically from flat dump.
+Status:
+- Paths reconstructed from Recuva screenshots where available.
+- Unique original project files for this lab might be missing in dump.
+- CGLAB.vcxproj in recovered dump is corrupted (log content instead of XML).
