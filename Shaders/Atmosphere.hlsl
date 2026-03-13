@@ -57,7 +57,9 @@ float3 ComputeAtmosphere(float2 uv, out float dayAmount)
     const float PI = 3.14159265;
 
     float2 ndc = uv * 2.0 - 1.0;
-    float3 viewDir = normalize(float3(ndc.x, ndc.y * 0.85 + 0.15, 1.25));
+    // Flip vertical sky direction so sun path stays in the upper hemisphere on screen.
+    float skyY = -ndc.y;
+    float3 viewDir = normalize(float3(ndc.x, skyY * 0.85 + 0.15, 1.25));
     float3 sunDir = normalize(sunDirection);
     float3 lightDir = -sunDir;
 
@@ -123,8 +125,9 @@ float4 PS(VSOut pin) : SV_Target
     }
 
     float2 ndc = pin.TexC * 2.0 - 1.0;
-    float zenith = saturate(ndc.y * 0.5 + 0.5);
-    float horizon = pow(saturate(1.0 - abs(ndc.y)), 1.2);
+    float skyY = -ndc.y;
+    float zenith = saturate(skyY * 0.5 + 0.5);
+    float horizon = pow(saturate(1.0 - abs(skyY)), 1.2);
 
     // During daytime, let atmosphere dominate over the starry cubemap.
     float blend = saturate(skyBlend * (0.25 + 0.55 * dayAmount + 0.20 * horizon));

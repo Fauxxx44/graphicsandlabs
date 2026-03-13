@@ -6,7 +6,7 @@
 #include "imgui.h"
 
 static int imguiID = 0;
-const int gNumFrameResources = 3;
+const int gNumFrameResources = 3;	
 float blendfactor = 0.01f;
 
 static int count = 0;
@@ -122,10 +122,12 @@ bool CGLAB::Initialize()
 	mAtmosphereConstants.exposure = 1.35f;
 	mAtmosphereConstants.horizonStrength = 1.6f;
 	mAtmosphereConstants.skyBlend = 0.78f;
-	mAtmosphereConstants.sunDiskSize = 0.032f;
+	mAtmosphereConstants.sunDiskSize = 0.045f;
 	mAtmosphereConstants.horizonTint = XMFLOAT3(1.0f, 0.62f, 0.35f);
-	mTimeOfDay = 12.0f;
+	mTimeOfDay = 10.5f;
 	mAtmosphereSunIntensityScale = 1.8f;
+	mAnimateTimeOfDay = true;
+	mDayNightCycleSpeed = 0.12f;
 
 	GenerateTransformedHaltonSequence(mClientWidth, mClientHeight, jitters);
 
@@ -185,6 +187,15 @@ void CGLAB::Update(const GameTimer& gt)
 {
 	imguiID = 0;
 	OnKeyboardInput(gt);
+
+	if (mAnimateTimeOfDay)
+	{
+		mTimeOfDay += gt.DeltaTime() * mDayNightCycleSpeed;
+		while (mTimeOfDay >= 24.0f)
+		{
+			mTimeOfDay -= 24.0f;
+		}
+	}
 
 	// Cycle through the circular frame resource array.
 	mCurrFrameResourceIndex = (mCurrFrameResourceIndex + 1) % gNumFrameResources;
@@ -1026,6 +1037,8 @@ void CGLAB::ImguiUpdate()
 		if (ImGui::BeginTabItem("Atmosphere"))
 		{
 			ImGui::Checkbox("Atmosphere Enabled", &mAtmosphereEnabled);
+			ImGui::Checkbox("Animate Sun", &mAnimateTimeOfDay);
+			ImGui::SliderFloat("Day/Night Speed (h/s)", &mDayNightCycleSpeed, 0.01f, 1.0f);
 			ImGui::SliderFloat("Time of Day", &mTimeOfDay, 0.0f, 24.0f);
 			ImGui::ColorEdit3("Sun Color", &mAtmosphereConstants.sunColor.x);
 			ImGui::DragFloat("Sun Intensity", &mAtmosphereSunIntensityScale, 0.01f, 0.0f, 10.0f);

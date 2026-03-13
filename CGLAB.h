@@ -217,6 +217,8 @@ private:
     bool mAtmosphereEnabled = true;
     float mTimeOfDay = 12.0f;
     float mAtmosphereSunIntensityScale = 1.0f;
+    bool mAnimateTimeOfDay = true;
+    float mDayNightCycleSpeed = 0.12f; // hours per second
     float mJitterScale = 1.0f;
     float mDaylightFactor = 1.0f;
 };
