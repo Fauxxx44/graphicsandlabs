@@ -14,7 +14,8 @@ cbuffer TAAConstants : register(b0)
 {
     float blendFactor;
     int taaMode;
-    float2 padding;
+    float blurStrength;
+    float blurThreshold;
 };
 
 struct VSOut
@@ -94,8 +95,41 @@ PSOut PS(VSOut pin) : SV_Target
         outColor = abs(currentColor - historyColor) * 8.0f;
     }
 
+    // Motion blur for moving pixels: apply only over regular output modes.
+    // History MUST stay unblurred to avoid accumulating blur over time.
+    if (taaMode == 0 || taaMode == 1 || taaMode == 2)
+    {
+        float motionLen = length(velocity);
+        if (motionLen > blurThreshold)
+        {
+            float2 blurDir = (motionLen > 1e-6f) ? (velocity / motionLen) : float2(0.0f, 0.0f);
+
+            // More aggressive radius so blur is clearly visible during movement.
+            const float blurScaleK = 80.0f;
+            float blurRadius = motionLen * blurStrength * blurScaleK;
+            blurRadius = min(blurRadius, 0.035f);
+
+            // 9-tap Gaussian-like kernel along motion direction.
+            float2 sampleStep = blurDir * (blurRadius / 4.0f);
+            float4 blurColor = 0.0f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC - 4.0f * sampleStep) * 0.028532f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC - 3.0f * sampleStep) * 0.067234f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC - 2.0f * sampleStep) * 0.124009f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC - 1.0f * sampleStep) * 0.179044f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC) * 0.202360f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC + 1.0f * sampleStep) * 0.179044f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC + 2.0f * sampleStep) * 0.124009f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC + 3.0f * sampleStep) * 0.067234f;
+            blurColor += currFrame.Sample(gsamLinearClamp, pin.TexC + 4.0f * sampleStep) * 0.028532f;
+
+            // Stronger blending so motion blur is perceptible at moderate speeds.
+            float blurAmount = saturate((motionLen - blurThreshold) * 320.0f);
+            outColor = lerp(outColor, blurColor, blurAmount);
+        }
+    }
+
     pout.BackBuffer = outColor;
-    pout.HistoryTexture = outColor;
+    pout.HistoryTexture = taaColor;
     return pout;
 }
 

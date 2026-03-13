@@ -76,7 +76,8 @@ struct TAAConstants
 {
 	float blendFactor = 0.01f;
 	int mode = 1;
-    DirectX::XMFLOAT2 pad = { 0.0f, 0.0f };
+    float blurStrength = 0.6f;
+    float blurThreshold = 0.0004f;
 
 };
 

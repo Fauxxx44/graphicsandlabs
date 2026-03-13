@@ -106,6 +106,8 @@ bool CGLAB::Initialize()
 	// wait
 	FlushCommandQueue();
 	mTAAConstants.blendFactor = 0.01f;
+	mTAAConstants.blurStrength = 0.6f;
+	mTAAConstants.blurThreshold = 0.0004f;
 
 	GenerateTransformedHaltonSequence(mClientWidth, mClientHeight, jitters);
 
@@ -856,6 +858,8 @@ void CGLAB::ImguiUpdate()
 		if (ImGui::BeginTabItem("TAA"))
 		{
 			ImGui::DragFloat("Blendfactor", &mTAAConstants.blendFactor, 0.01f, 0.0f, 1.0f);
+			ImGui::DragFloat("Motion Blur Strength", &mTAAConstants.blurStrength, 0.01f, 0.0f, 3.0f);
+			ImGui::DragFloat("Motion Blur Threshold", &mTAAConstants.blurThreshold, 0.0001f, 0.0f, 0.01f, "%.5f");
 			const char* taaModes[] =
 			{
 				"No AA",
