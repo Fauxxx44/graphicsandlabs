@@ -107,6 +107,12 @@ VertexOut GetVertexAttributes(uint meshletIndex, uint vertexIndex)
 {
     Vertex v = Vertices[vertexIndex];
 
+    float frequency = 10.0;
+    float amplitude = .2;
+    float speed = 3.0;
+
+    v.Position.y += sin(v.Position.x * frequency + Globals.Time * speed) * amplitude;
+
     VertexOut vout;
     vout.PositionVS = mul(float4(v.Position, 1), Globals.WorldView).xyz;
     vout.PositionHS = mul(float4(v.Position, 1), Globals.WorldViewProj);
