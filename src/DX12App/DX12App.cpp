@@ -230,6 +230,8 @@ private:
 	UINT mDbgShadowMapsRendered = 0;
 	std::string mDbgShadowPsoName = "N/A";
 	std::string mAdapterName = "Unknown";
+	UINT mDbgAlphaTestedObjectsCount = 0;
+	bool mDbgAlphaTestedShadowsEnabled = false;
 	int mShadowDebugMode = 0;
 	bool mToggleShadowDebugPressed = false;
 };
@@ -280,6 +282,7 @@ bool DX12App::Initialize()
 	// so we have to query this information.
 	mCbvSrvDescriptorSize = md3dDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 	DetectRayTracingSupport();
+	mDbgAlphaTestedShadowsEnabled = !mUseRTShadows;
 
 	mCamera.SetPosition(-30.0f, 70.0f, -20.0f);
 	mCamera.Pitch(-5.3f);
@@ -512,8 +515,13 @@ void DX12App::Draw(const GameTimer& gt)
 			" | ShadowMapsRendered: " + std::to_string(mDbgShadowMapsRendered) +
 			" | ShadowDebugMode: " + std::to_string(mShadowDebugMode) +
 			" | ShadowPSO: " + mDbgShadowPsoName +
+			" | AlphaObjects: " + std::to_string(mDbgAlphaTestedObjectsCount) +
+			" | AlphaShadows: " + (mDbgAlphaTestedShadowsEnabled ? std::string("enabled") : std::string("disabled")) +
 			" | Slots(shadow pass: pass=b1/root11, light=b3/root13; lighting: shadow=t0/root0, light=b1/root11, debug=b4/root14)\n";
 		OutputDebugStringA(dbg.c_str());
+		mMainWndCaption = std::wstring(L"Lab4 RT") +
+			std::wstring(L" | Alpha objects: ") + std::to_wstring(mDbgAlphaTestedObjectsCount) +
+			std::wstring(L" | Alpha shadows: ") + (mDbgAlphaTestedShadowsEnabled ? std::wstring(L"enabled") : std::wstring(L"disabled"));
 	}
 }
 
@@ -683,6 +691,13 @@ void DX12App::OnKeyboardInput(const GameTimer& gt)
 		OutputDebugStringA(dbg.c_str());
 	}
 	mToggleShadowDebugPressed = togglePressed;
+
+	if (GetAsyncKeyState(VK_F7) & 0x0001)
+	{
+		mCamera.SetPosition(160.0f, 45.0f, 40.0f);
+		mCamera.Pitch(-0.45f);
+		mCamera.RotateY(0.15f);
+	}
 
 	mCamera.UpdateViewMatrix();
 }
@@ -894,6 +909,7 @@ void DX12App::UpdateMaterialCBs(const GameTimer& gt)
 			matConstants.Roughness = mat->Roughness;
 			XMStoreFloat4x4(&matConstants.MatTransform, XMMatrixTranspose(matTransform));
 			matConstants.Metallic = mat->Metallic;
+			matConstants.AlphaCutout = mat->AlphaCutout;
 
 			currMaterialCB->CopyData(mat->MatCBIndex, matConstants);
 
@@ -974,6 +990,7 @@ void DX12App::LoadTextures()
 	// Defaults
 	LoadTexture("black", L"../Textures/black.dds");			 // always in 0 slot
 	LoadTexture("diffuse", L"../Textures/white1x1.dds");
+	LoadTexture("grass_cutout", L"../Textures/tree01S.dds");
 
 	// Bricks
 	LoadTexture("bricks_diffuse", L"../Textures/grass.dds");
@@ -1194,6 +1211,7 @@ void DX12App::BuildShapeGeometry()
 	allMeshData.push_back(geoGen.LoadModel("..\\Models\\Baryonyx.obj"));         // baryonyx
 	allMeshData.push_back(geoGen.CreateCone(1.f, 3.f, 20, 20));       // cone for spot
 	allMeshData.push_back(geoGen.CreateSphere(1.f, 20, 20));           // sphere for point
+	allMeshData.push_back(geoGen.CreateGrid(1.0f, 1.0f, 2, 2, 1.0f));     // alpha-tested quad
 
 	// NOOO
 	std::vector<std::string> geometryNames = {
@@ -1202,7 +1220,8 @@ void DX12App::BuildShapeGeometry()
 	 "trex",
 	 "Baryonyx",
 	 "cone",
-	 "sphere"
+	 "sphere",
+	 "grassQuad"
 	};
 
 	for (size_t meshIndex = 0; meshIndex < allMeshData.size(); meshIndex++)
@@ -1341,6 +1360,7 @@ void DX12App::BuildPSOs()
 	  mShaders["shadowOpaquePS"]->GetBufferSize()
 	};
 	smapPsoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+	smapPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
 	smapPsoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
 	smapPsoDesc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
 	smapPsoDesc.SampleMask = UINT_MAX;
@@ -1682,6 +1702,17 @@ void DX12App::BuildMaterials()
 
 	mMaterials[sky->Name] = std::move(sky);
 
+	auto grassCutout = std::make_unique<Material>();
+	grassCutout->Name = "grassCutout";
+	grassCutout->MatCBIndex = matCBI++;
+	grassCutout->DiffuseSrvHeapIndex = mTextures["grass_cutout"]->SrvHeapIndex;
+	grassCutout->DiffuseAlbedo = XMFLOAT4(1.0f, 1.0f, 1.0f, 1.0f);
+	grassCutout->FresnelR0 = XMFLOAT3(0.04f, 0.04f, 0.04f);
+	grassCutout->Roughness = 0.9f;
+	grassCutout->Metallic = 0.0f;
+	grassCutout->AlphaCutout = 1;
+	mMaterials[grassCutout->Name] = std::move(grassCutout);
+
 	for (int i = 0; i < 11; i++)
 	{
 		for (int j = 0; j < 11; j++)
@@ -1750,6 +1781,17 @@ void DX12App::BuildRenderItems()
 	BuildRenderItem("box", "bricks0", XMMatrixScaling(100.f, 1.f, 100.f) * XMMatrixTranslation(0.f, -10.f, 0.f), nullptr, 0, 1.f, 10.f);
 	BuildRenderItem("trex", "trex", XMMatrixTranslation(40.f, -5.f, -60.f), nullptr, 0, 2.f);
 
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixTranslation(120.f, 2.0f, 95.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixRotationY(XM_PIDIV4) * XMMatrixTranslation(120.f, 2.0f, 95.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixTranslation(145.f, 2.0f, 125.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixRotationY(XM_PIDIV4) * XMMatrixTranslation(145.f, 2.0f, 125.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixTranslation(170.f, 2.0f, 95.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixRotationY(XM_PIDIV4) * XMMatrixTranslation(170.f, 2.0f, 95.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixTranslation(195.f, 2.0f, 125.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixRotationY(XM_PIDIV4) * XMMatrixTranslation(195.f, 2.0f, 125.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixTranslation(220.f, 2.0f, 95.f), nullptr, 0, 16.f);
+	BuildRenderItem("grassQuad", "grassCutout", XMMatrixRotationX(XM_PIDIV2) * XMMatrixRotationY(XM_PIDIV4) * XMMatrixTranslation(220.f, 2.0f, 95.f), nullptr, 0, 16.f);
+
 	std::vector<std::string> BaryonyxLODs = {"Baryonyx", "box"};
 	BuildRenderItem("Baryonyx", "gorg", XMMatrixTranslation(0.f, -5.f, 20.f), nullptr);
 	BuildRenderItem("Baryonyx", "gorg", XMMatrixTranslation(-30.f, -5.f, 40.f), nullptr);
@@ -1763,6 +1805,12 @@ void DX12App::BuildRenderItems()
 			BuildRenderItem("sphere", "sphere_" + std::to_string(i) + "_" + std::to_string(j),
 				XMMatrixTranslation(i * spacing - 80.f, 0.f, j * spacing - 80.f), nullptr, 0, 3);
 		}
+	}
+
+	for (const auto& ri : mAllRitems)
+	{
+		if (ri->Mat != nullptr && ri->Mat->AlphaCutout != 0)
+			++mDbgAlphaTestedObjectsCount;
 	}
 }
 
@@ -2569,6 +2617,13 @@ std::array<const CD3DX12_STATIC_SAMPLER_DESC, 7> DX12App::GetStaticSamplers()
 		anisotropicWrap, anisotropicClamp,
 		shadow};
 }
+
+
+
+
+
+
+
 
 
 

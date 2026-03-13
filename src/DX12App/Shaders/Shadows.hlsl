@@ -1,4 +1,7 @@
 #include "Common.hlsl"
+Texture2D gDiffuseMap : register(t0);
+
+static const float kAlphaCutoutThreshold = 0.35f;
 
 cbuffer LightConstants : register(b3)
 {
@@ -40,6 +43,7 @@ VertexOut VS(VertexIn vin)
 	
     float4 posW = mul(float4(vin.PosL, 1.0f), gWorld);
     vout.PosW = posW;
+    vout.TexC = mul(float4(vin.TexC, 0.0f, 1.0f), gTexTransform).xy;
 	
     return vout;
 }
@@ -74,5 +78,13 @@ void GS(triangle VertexOut p[3], in uint id : SV_GSInstanceID, inout TriangleStr
 // texture can use a NULL pixel shader for depth pass.
 void PS(GSOut pin) 
 {
-    // lol
+    // Use the top mip for cutout shadows so alpha does not get averaged into a solid quad.
+    float alpha = gDiffuseMap.SampleLevel(gsamLinearClamp, pin.TexC, 0.0f).a;
+#ifdef ALPHA_TEST
+    clip(alpha - kAlphaCutoutThreshold);
+#else
+    // Keep alpha cutout active in the default shadow pass too, so fallback mode
+    // works for transparent textures even when using a single shadow PSO.
+    clip(alpha - kAlphaCutoutThreshold);
+#endif
 }

@@ -5,6 +5,8 @@ Texture2D gNormalMap : register(t1);
 Texture2D gDisplacementMap : register(t2);
 Texture2DArray gShadowMap : register(t3);
 
+static const float kAlphaCutoutThreshold = 0.35f;
+
 struct VertexIn
 {
     float3 Tangent : TANGENT;
@@ -223,6 +225,8 @@ GBufferData OriginalNormalPS(VertexOut pin)
     float3 normalMap = gNormalMap.Sample(gsamAnisotropicWrap, pin.TexC).rgb;
     
     float4 diffuseAlbedo = gDiffuseMap.Sample(gsamAnisotropicWrap, pin.TexC);
+    if (gAlphaCutout != 0)
+        clip(diffuseAlbedo.a - kAlphaCutoutThreshold);
 
     pout.diffuse = diffuseAlbedo;
     // In PS, SV_Position.z is already post-projection depth in [0, 1] for D3D.
@@ -257,6 +261,8 @@ GBufferData DeferredPS(VertexOut pin)
         normalMap = normalize(pin.NormalL);
     
     float4 diffuseAlbedo = gDiffuseMap.Sample(gsamAnisotropicWrap, pin.TexC);
+    if (gAlphaCutout != 0)
+        clip(diffuseAlbedo.a - kAlphaCutoutThreshold);
 
     pout.diffuse = diffuseAlbedo;
     // In PS, SV_Position.z is already post-projection depth in [0, 1] for D3D.

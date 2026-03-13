@@ -294,7 +294,8 @@ struct MaterialConstants
 	// Used in texture mapping.
 	DirectX::XMFLOAT4X4 MatTransform = MathHelper::Identity4x4();
 	float Metallic;
-	DirectX::XMFLOAT3 MaterialPad2;
+	UINT AlphaCutout = 0;
+	DirectX::XMFLOAT2 MaterialPad2 = { 0.0f, 0.0f };
 };
 
 // Simple struct to represent a material for our demos.  A production 3D engine
@@ -323,6 +324,7 @@ struct Material
 	float Roughness = .25f;
 	DirectX::XMFLOAT4X4 MatTransform = MathHelper::Identity4x4();
 	float Metallic = 0.f;
+	UINT AlphaCutout = 0;
 };
 
 enum TextureType

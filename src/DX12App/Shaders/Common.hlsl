@@ -39,5 +39,6 @@ cbuffer cbMaterial : register(b2)
     float gRoughness;
     float4x4 gMatTransform;
     float Metallic;
-    float3 MaterialPad2;
+    uint gAlphaCutout;
+    float2 MaterialPad2;
 };
