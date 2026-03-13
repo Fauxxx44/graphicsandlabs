@@ -41,12 +41,17 @@ cbuffer cbTerrainTile : register(b3) // b1 - регистр для буфера
     float showborders;
     float debugMode;
     float renderHMAP;
+    float _pad0;
+    float4 gBrushDabs[64];
+    int gBrushCount;
+    float3 _pad1;
 
 };
 // Texture resources
 Texture2D gHeightMap : register(t0); // Карта высот
 Texture2D gDiffuseMap : register(t1); // Диффузная текстура
-Texture2D gNormalMap : register(t2); // Карта нормалей
+Texture2D gNormalMap : register(t2); // ����� ��������
+Texture2D gBrushDeltaMap : register(t3); // Persistent editable height delta
 
 SamplerState gSamPointWrap : register(s0);
 SamplerState gSamPointClamp : register(s1);
@@ -81,6 +86,12 @@ struct PixelOut
     float4 Position : SV_Target2; // Позиция в мировом пространстве
 };
 
+float SampleTerrainHeight(float2 uv)
+{
+    float baseHeight = gHeightMap.SampleLevel(gSamLinearClamp, uv, 0).r;
+    float deltaHeight = gBrushDeltaMap.SampleLevel(gSamLinearClamp, uv, 0).r;
+    return max(0.0f, baseHeight + deltaHeight);
+}
 
 VertexOut VS(VertexIn vin)
 {
@@ -101,7 +112,7 @@ VertexOut VS(VertexIn vin)
     
     
     // Семплируем высоту из heightmap
-    float height = gHeightMap.SampleLevel(gSamLinearClamp, vout.TexC, 0).r;
+    float height = SampleTerrainHeight(vout.TexC);
     vout.height = height;
     
     // Применяем высоту к Y координате
@@ -116,10 +127,10 @@ VertexOut VS(VertexIn vin)
     float2 texelSize = float2(1.0f / mapSize, 1.0f / mapSize);
     
     // Семплируем высоты соседних точек
-    float hL = gHeightMap.SampleLevel(gSamLinearClamp, vout.TexC + float2(-texelSize.x, 0.0f), 0).r;
-    float hR = gHeightMap.SampleLevel(gSamLinearClamp, vout.TexC + float2(texelSize.x, 0.0f), 0).r;
-    float hD = gHeightMap.SampleLevel(gSamLinearClamp, vout.TexC + float2(0.0f, -texelSize.y), 0).r;
-    float hU = gHeightMap.SampleLevel(gSamLinearClamp, vout.TexC + float2(0.0f, texelSize.y), 0).r;
+    float hL = SampleTerrainHeight(vout.TexC + float2(-texelSize.x, 0.0f));
+    float hR = SampleTerrainHeight(vout.TexC + float2(texelSize.x, 0.0f));
+    float hD = SampleTerrainHeight(vout.TexC + float2(0.0f, -texelSize.y));
+    float hU = SampleTerrainHeight(vout.TexC + float2(0.0f, texelSize.y));
     
     // Вычисляем градиенты
     float dX = (hR - hL) * heightScale ; // градиент по X
@@ -210,7 +221,7 @@ PixelOut PS(VertexOut pin) : SV_Target
     
     // Выводим в G-Buffer
     if (renderHMAP)
-        pout.Albedo = gHeightMap.Sample(gSamAnisotropicWrap, pin.TexC).rgba;
+        pout.Albedo = float4(SampleTerrainHeight(pin.TexC).xxx, 1.0f);
     else
         pout.Albedo = diffuseAlbedo;
     pout.Normal = float4(bumpedNormalW, gRoughness);
@@ -218,3 +229,7 @@ PixelOut PS(VertexOut pin) : SV_Target
     
     return pout;
 }
+
+
+
+

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include "FrameResource.h"
 #include <iostream>
+#include <algorithm>
 #include "RenderItem.h"
 #include "TerrainSystem.h"
 #include "NoiseGeneration.h"
@@ -39,6 +40,12 @@ private:
 	virtual void MoveBackFwd(float step)override;
 	virtual void MoveLeftRight(float step)override;
 	virtual void MoveUpDown(float step)override;
+	bool ScreenPointToGround(int sx, int sy, DirectX::XMFLOAT3& outPoint) const;
+	float SampleTerrainHeightAt(float worldX, float worldZ) const;
+	void ApplyTerrainLowerBrush(float worldX, float worldZ, float radius, float strength);
+	void CreateTerrainBrushDeltaTexture();
+	void UploadTerrainBrushDeltaTexture(ID3D12GraphicsCommandList* cmdList);
+	void ClearTerrainBrushEdits();
 	void ImguiInit();
 	void OnKeyPressed(const GameTimer& gt, WPARAM key) override;
 	void OnKeyReleased(const GameTimer& gt, WPARAM key) override;
@@ -164,6 +171,17 @@ private:
 	float heightScale = 100;
 	ComPtr<ID3D12Resource> m_generatedHeightMap;
 	NoiseGenerator noiseGen;
+	std::vector<DirectX::XMFLOAT4> mTerrainBrushDabs;
+	float mTerrainBrushRadius = 35.0f;
+	float mTerrainBrushStrength = 0.02f;
+	float mTerrainBrushSpacing = 8.0f;
+	bool mBrushHasLastPoint = false;
+	DirectX::XMFLOAT2 mBrushLastPoint = { 0.0f, 0.0f };
+	static constexpr UINT kTerrainBrushMapSize = 1024;
+	std::vector<float> mTerrainBrushDeltaData;
+	bool mTerrainBrushDeltaDirty = false;
+	bool mTerrainBrushDeltaUploadedOnce = false;
+	int mTerrainBrushDeltaSrvIndex = -1;
 	// Ìועמהû
 	void GenerateTileGeometry(const XMFLOAT3& worldPos, float tileSize, int lodLevel, std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices);
 	void BuildTerrainGeometry();
@@ -172,3 +190,7 @@ private:
 	Camera cam;
 
 };
+
+
+
+

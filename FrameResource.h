@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../Common/d3dUtil.h"
-#include "../Common/MathHelper.h"
-#include "../Common/UploadBuffer.h"
+#include "Common/d3dUtil.h"
+#include "Common/MathHelper.h"
+#include "Common/UploadBuffer.h"
 
 struct ObjectConstants
 {
@@ -66,6 +66,11 @@ struct TerrainTileConstants
     float showborders = 1;
     float debugMode = 1;
     float renderHMAP = 0;
+    float brushPad0 = 0.0f;
+    static const int MaxBrushDabs = 64;
+    DirectX::XMFLOAT4 BrushDabs[MaxBrushDabs];
+    UINT BrushCount = 0;
+    DirectX::XMFLOAT3 brushPad1 = { 0.0f, 0.0f, 0.0f };
 };
 // Stores the resources needed for the CPU to build the command lists
 // for a frame.  

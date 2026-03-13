@@ -41,6 +41,10 @@ cbuffer cbTerrainTile : register(b3) // b1 - регистр для буфера
     float showborders;
     float debugMode;
     float renderHMAP;
+    float _pad0;
+    float4 gBrushDabs[64];
+    int gBrushCount;
+    float3 _pad1;
 
 };
 // Texture resources
@@ -102,6 +106,20 @@ VertexOut VS(VertexIn vin)
     
     // Семплируем высоту из heightmap
     float height = gHeightMap.SampleLevel(gSamLinearClamp, vout.TexC, 0).r;
+
+    // Use the same world space as render-time transform so brush dabs match visible terrain.
+    float2 worldXZ = mul(float4(vin.PosL, 1.0f), gWorld).xz;
+    [loop]
+    for (int i = 0; i < gBrushCount; ++i)
+    {
+        float2 dabPos = gBrushDabs[i].xy;
+        float radius = max(gBrushDabs[i].z, 1e-4);
+        float strength = gBrushDabs[i].w;
+        float dist = distance(worldXZ, dabPos);
+        float falloff = saturate(1.0f - dist / radius);
+        height -= strength * falloff;
+    }
+    height = max(height, 0.0f);
     vout.height = height;
     
     // Применяем высоту к Y координате

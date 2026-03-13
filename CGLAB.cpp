@@ -325,6 +325,18 @@ void CGLAB::UpdateIMGUI()
 					RegenerateHeightMap();
 				}
 
+				ImGui::Separator();
+				ImGui::Text("Terrain Brush (RMB lowers terrain)");
+				ImGui::SliderFloat("Brush Radius", &mTerrainBrushRadius, 2.0f, 200.0f);
+				ImGui::SliderFloat("Brush Strength", &mTerrainBrushStrength, 0.001f, 0.2f);
+				ImGui::SliderFloat("Brush Spacing", &mTerrainBrushSpacing, 0.5f, 50.0f);
+				ImGui::Text("Brush Stamps: %d", (int)mTerrainBrushDabs.size());
+				if (ImGui::Button("Clear Brush Stamps"))
+				{
+					mTerrainBrushDabs.clear();
+					mBrushHasLastPoint = false;
+				}
+
 			}
 			ImGui::EndTabItem();
 		}
@@ -400,29 +412,94 @@ void CGLAB::OnMouseDown(WPARAM btnState, int x, int y)
 
 void CGLAB::OnMouseUp(WPARAM btnState, int x, int y)
 {
+    mBrushHasLastPoint = false;
     ReleaseCapture();
 }
 
 void CGLAB::OnMouseMove(WPARAM btnState, int x, int y)
 {
-	if (!ImGui::GetIO().WantCaptureMouse)
-	{
-		if ((btnState & MK_LBUTTON) != 0)
-		{
-			// Make each pixel correspond to a quarter of a degree.
-			float dx = XMConvertToRadians(0.25f * static_cast<float>(x - mLastMousePos.x));
-			float dy = XMConvertToRadians(0.25f * static_cast<float>(y - mLastMousePos.y));
+    if (!ImGui::GetIO().WantCaptureMouse)
+    {
+        if ((btnState & MK_LBUTTON) != 0)
+        {
+            float dx = XMConvertToRadians(0.25f * static_cast<float>(x - mLastMousePos.x));
+            float dy = XMConvertToRadians(0.25f * static_cast<float>(y - mLastMousePos.y));
+            cam.YawPitch(dx, -dy);
+        }
 
-			// Update angles based on input to orbit camera around box.
+        if ((btnState & MK_RBUTTON) != 0)
+        {
+            XMFLOAT3 hitPoint;
+            if (ScreenPointToGround(x, y, hitPoint))
+            {
+                const float minX = 0.0f;
+                const float maxX = m_terrainSystem ? m_terrainSystem->m_worldSize : 0.0f;
+                const float minZ = 0.0f;
+                const float maxZ = m_terrainSystem ? m_terrainSystem->m_worldSize : 0.0f;
 
-			cam.YawPitch(dx, -dy);
-		}
-		mLastMousePos.x = x;
-		mLastMousePos.y = y;
-	}
+                if (hitPoint.x >= minX && hitPoint.x <= maxX && hitPoint.z >= minZ && hitPoint.z <= maxZ)
+                {
+                    const XMFLOAT2 currentPoint(hitPoint.x, hitPoint.z);
+                    bool addDab = !mBrushHasLastPoint;
+                    if (!addDab)
+                    {
+                        const float dx = currentPoint.x - mBrushLastPoint.x;
+                        const float dz = currentPoint.y - mBrushLastPoint.y;
+                        const float distSq = dx * dx + dz * dz;
+                        addDab = distSq >= (mTerrainBrushSpacing * mTerrainBrushSpacing);
+                    }
+
+                    if (addDab)
+                    {
+                        mTerrainBrushDabs.emplace_back(currentPoint.x, currentPoint.y, mTerrainBrushRadius, mTerrainBrushStrength);
+                        if (mTerrainBrushDabs.size() > TerrainTileConstants::MaxBrushDabs)
+                        {
+                            mTerrainBrushDabs.erase(mTerrainBrushDabs.begin());
+                        }
+
+                        mBrushLastPoint = currentPoint;
+                        mBrushHasLastPoint = true;
+                    }
+                }
+            }
+        }
+    }
+
+    mLastMousePos.x = x;
+    mLastMousePos.y = y;
 }
 
- 
+bool CGLAB::ScreenPointToGround(int sx, int sy, DirectX::XMFLOAT3& outPoint) const
+{
+    if (mClientWidth <= 0 || mClientHeight <= 0)
+        return false;
+
+    const float px = (2.0f * static_cast<float>(sx) / static_cast<float>(mClientWidth)) - 1.0f;
+    const float py = 1.0f - (2.0f * static_cast<float>(sy) / static_cast<float>(mClientHeight));
+
+    const XMMATRIX view = cam.GetView();
+    const XMMATRIX proj = cam.GetProj();
+    const XMMATRIX invViewProj = XMMatrixInverse(nullptr, view * proj);
+
+    XMVECTOR nearPt = XMVectorSet(px, py, 0.0f, 1.0f);
+    XMVECTOR farPt = XMVectorSet(px, py, 1.0f, 1.0f);
+
+    nearPt = XMVector3TransformCoord(nearPt, invViewProj);
+    farPt = XMVector3TransformCoord(farPt, invViewProj);
+
+    const XMVECTOR rayDir = XMVector3Normalize(farPt - nearPt);
+    const float dirY = XMVectorGetY(rayDir);
+    if (fabsf(dirY) < 1e-6f)
+        return false;
+
+    const float tHit = -XMVectorGetY(nearPt) / dirY;
+    if (tHit < 0.0f)
+        return false;
+
+    const XMVECTOR hit = nearPt + rayDir * tHit;
+    XMStoreFloat3(&outPoint, hit);
+    return true;
+}
 void CGLAB::OnKeyPressed(const GameTimer& gt, WPARAM key)
 {
 	if (GET_WHEEL_DELTA_WPARAM(key) > 0 && !ImGui::GetIO().WantCaptureMouse)
@@ -531,21 +608,30 @@ void CGLAB::UpdateObjectCBs(const GameTimer& gt)
 }
 void CGLAB::UpdateTerrainCBs(const GameTimer& gt)
 {
-	auto currTileCB = mCurrFrameResource->TerrainCB.get();
-	for (auto& t : m_terrainSystem->GetAllTiles())
-	{
-		TerrainTileConstants tileConstants;
-		tileConstants.TilePosition = t->worldPos;
-		tileConstants.TileSize = t->tileSize;
-		tileConstants.mapSize = m_terrainSystem->m_worldSize;
-		tileConstants.hScale = heightScale;
-		tileConstants.debugMode = m_terrainSystem->colordebug;
-		tileConstants.showborders = m_terrainSystem->showborders;
-		tileConstants.renderHMAP = m_terrainSystem->renderHMAP;
-		currTileCB->CopyData(t->tileIndex, tileConstants);
-		
-		t->NumFramesDirty--;
-	}
+    auto currTileCB = mCurrFrameResource->TerrainCB.get();
+    const int brushCount = (int)std::min<size_t>(mTerrainBrushDabs.size(), TerrainTileConstants::MaxBrushDabs);
+
+    for (auto& t : m_terrainSystem->GetAllTiles())
+    {
+        TerrainTileConstants tileConstants = {};
+        tileConstants.TilePosition = t->worldPos;
+        tileConstants.TileSize = t->tileSize;
+        tileConstants.mapSize = m_terrainSystem->m_worldSize;
+        tileConstants.hScale = heightScale;
+        tileConstants.debugMode = m_terrainSystem->colordebug;
+        tileConstants.showborders = m_terrainSystem->showborders;
+        tileConstants.renderHMAP = m_terrainSystem->renderHMAP;
+        tileConstants.BrushCount = brushCount;
+
+        for (int i = 0; i < brushCount; ++i)
+        {
+            tileConstants.BrushDabs[i] = mTerrainBrushDabs[i];
+        }
+
+        currTileCB->CopyData(t->tileIndex, tileConstants);
+
+        t->NumFramesDirty--;
+    }
 }
 void CGLAB::UpdateLightCBs(const GameTimer& gt)
 {
@@ -767,7 +853,7 @@ void CGLAB::CreateGBuffer()
 void CGLAB::LoadAllTextures()
 {
 	// MEGA COSTYL
-	for (const auto& entry : std::filesystem::directory_iterator("../Textures/textures"))
+	for (const auto& entry : std::filesystem::directory_iterator("Textures/textures"))
 	{
 		
 		if (entry.is_regular_file() && entry.path().extension() == ".dds")
@@ -792,7 +878,7 @@ void CGLAB::LoadTexture(const std::string& name)
 {
 	auto tex = std::make_unique<Texture>();
 	tex->Name = name;
-	tex->Filename = L"../Textures/" + std::wstring(name.begin(), name.end()) + L".dds";
+	tex->Filename = L"Textures/" + std::wstring(name.begin(), name.end()) + L".dds";
 	
 	if (FAILED(DirectX::CreateDDSTextureFromFile12(md3dDevice.Get(),
 		mCommandList.Get(), tex->Filename.c_str(),
@@ -1260,7 +1346,7 @@ void CGLAB::BuildCustomMeshGeometry(std::string name, UINT& meshVertexOffset, UI
 	Assimp::Importer importer;
 
 	// Читаем файл с постпроцессингом: триангуляция, флип UV (если нужно) и генерация нормалей.
-	const aiScene* scene = importer.ReadFile("../Common/models/" + name + ".obj",
+	const aiScene* scene = importer.ReadFile("Common/models/" + name + ".obj",
 		aiProcess_Triangulate |
 		aiProcess_ConvertToLeftHanded |
 		aiProcess_FlipUVs |
@@ -1511,7 +1597,7 @@ void CGLAB::BuildShapeGeometry()
 
 	auto geo = std::make_unique<MeshGeometry>();
 	geo->Name = "shapeGeo";
-	std::vector<std::string>modelnames = ReadModels("../Common/modellist.txt");
+	std::vector<std::string>modelnames = ReadModels("Common/modellist.txt");
 	for (std::string name : modelnames)
 	{
 		BuildCustomMeshGeometry(name, meshVertexOffset, meshIndexOffset, prevVertSize, prevIndSize, vertices, indices, geo.get());

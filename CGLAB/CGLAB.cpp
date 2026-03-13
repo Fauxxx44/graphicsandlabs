@@ -325,6 +325,22 @@ void CGLAB::UpdateIMGUI()
 					RegenerateHeightMap();
 				}
 
+				ImGui::Separator();
+				ImGui::Text("Terrain Brush (RMB lowers terrain)");
+				ImGui::SliderFloat("Brush Radius", &mTerrainBrushRadius, 2.0f, 200.0f);
+				ImGui::SliderFloat("Brush Strength", &mTerrainBrushStrength, 0.001f, 0.2f);
+				ImGui::SliderFloat("Brush Spacing", &mTerrainBrushSpacing, 0.5f, 50.0f);
+				ImGui::Text("Brush Stamps: %d", (int)mTerrainBrushDabs.size());
+				if (ImGui::Button("Clear Brush Stamps"))
+				{
+					mTerrainBrushDabs.clear();
+					mBrushHasLastPoint = false;
+				}
+				if (ImGui::Button("Clear Terrain Edits"))
+				{
+					ClearTerrainBrushEdits();
+				}
+
 			}
 			ImGui::EndTabItem();
 		}
@@ -400,29 +416,100 @@ void CGLAB::OnMouseDown(WPARAM btnState, int x, int y)
 
 void CGLAB::OnMouseUp(WPARAM btnState, int x, int y)
 {
+    mBrushHasLastPoint = false;
     ReleaseCapture();
 }
 
 void CGLAB::OnMouseMove(WPARAM btnState, int x, int y)
 {
-	if (!ImGui::GetIO().WantCaptureMouse)
-	{
-		if ((btnState & MK_LBUTTON) != 0)
-		{
-			// Make each pixel correspond to a quarter of a degree.
-			float dx = XMConvertToRadians(0.25f * static_cast<float>(x - mLastMousePos.x));
-			float dy = XMConvertToRadians(0.25f * static_cast<float>(y - mLastMousePos.y));
+    if (!ImGui::GetIO().WantCaptureMouse)
+    {
+        if ((btnState & MK_LBUTTON) != 0)
+        {
+            float dx = XMConvertToRadians(0.25f * static_cast<float>(x - mLastMousePos.x));
+            float dy = XMConvertToRadians(0.25f * static_cast<float>(y - mLastMousePos.y));
+            cam.YawPitch(dx, -dy);
+        }
 
-			// Update angles based on input to orbit camera around box.
+        if ((btnState & MK_RBUTTON) != 0)
+        {
+            XMFLOAT3 hitPoint;
+            if (ScreenPointToGround(x, y, hitPoint))
+            {
+                const float minX = 0.0f;
+                const float maxX = m_terrainSystem ? m_terrainSystem->m_worldSize : 0.0f;
+                const float minZ = 0.0f;
+                const float maxZ = m_terrainSystem ? m_terrainSystem->m_worldSize : 0.0f;
 
-			cam.YawPitch(dx, -dy);
-		}
-		mLastMousePos.x = x;
-		mLastMousePos.y = y;
-	}
+                if (hitPoint.x >= minX && hitPoint.x <= maxX && hitPoint.z >= minZ && hitPoint.z <= maxZ)
+                {
+                    const XMFLOAT2 currentPoint(hitPoint.x, hitPoint.z);
+                    bool addDab = !mBrushHasLastPoint;
+                    if (!addDab)
+                    {
+                        const float dx = currentPoint.x - mBrushLastPoint.x;
+                        const float dz = currentPoint.y - mBrushLastPoint.y;
+                        const float distSq = dx * dx + dz * dz;
+                        addDab = distSq >= (mTerrainBrushSpacing * mTerrainBrushSpacing);
+                    }
+
+                    if (addDab)
+                    {
+                        mTerrainBrushDabs.emplace_back(currentPoint.x, currentPoint.y, mTerrainBrushRadius, mTerrainBrushStrength);
+                        if (mTerrainBrushDabs.size() > TerrainTileConstants::MaxBrushDabs)
+                        {
+                            mTerrainBrushDabs.erase(mTerrainBrushDabs.begin());
+                        }
+
+                        ApplyTerrainLowerBrush(currentPoint.x, currentPoint.y, mTerrainBrushRadius, mTerrainBrushStrength);
+
+                        mBrushLastPoint = currentPoint;
+                        mBrushHasLastPoint = true;
+                    }
+                }
+            }
+        }
+    }
+
+    mLastMousePos.x = x;
+    mLastMousePos.y = y;
 }
 
- 
+bool CGLAB::ScreenPointToGround(int sx, int sy, DirectX::XMFLOAT3& outPoint) const
+{
+    if (mClientWidth <= 0 || mClientHeight <= 0)
+        return false;
+
+    const float px = (2.0f * static_cast<float>(sx) / static_cast<float>(mClientWidth)) - 1.0f;
+    const float py = 1.0f - (2.0f * static_cast<float>(sy) / static_cast<float>(mClientHeight));
+
+    const XMMATRIX view = cam.GetView();
+    const XMMATRIX proj = cam.GetProj();
+    const XMMATRIX invViewProj = XMMatrixInverse(nullptr, view * proj);
+
+    XMVECTOR nearPt = XMVectorSet(px, py, 0.0f, 1.0f);
+    XMVECTOR farPt = XMVectorSet(px, py, 1.0f, 1.0f);
+
+    nearPt = XMVector3TransformCoord(nearPt, invViewProj);
+    farPt = XMVector3TransformCoord(farPt, invViewProj);
+
+    const XMVECTOR rayDir = XMVector3Normalize(farPt - nearPt);
+    const float dirY = XMVectorGetY(rayDir);
+    if (fabsf(dirY) < 1e-6f)
+        return false;
+
+    // Stable world-XZ hit (terrain domain) by intersecting with base plane.
+    const float tHit = -XMVectorGetY(nearPt) / dirY;
+    if (tHit < 0.0f)
+        return false;
+
+    const XMVECTOR hit = nearPt + rayDir * tHit;
+    XMStoreFloat3(&outPoint, hit);
+
+    // Snap Y to edited terrain surface approximation so brush gizmo follows edits.
+    outPoint.y = SampleTerrainHeightAt(outPoint.x, outPoint.z);
+    return true;
+}
 void CGLAB::OnKeyPressed(const GameTimer& gt, WPARAM key)
 {
 	if (GET_WHEEL_DELTA_WPARAM(key) > 0 && !ImGui::GetIO().WantCaptureMouse)
@@ -531,21 +618,30 @@ void CGLAB::UpdateObjectCBs(const GameTimer& gt)
 }
 void CGLAB::UpdateTerrainCBs(const GameTimer& gt)
 {
-	auto currTileCB = mCurrFrameResource->TerrainCB.get();
-	for (auto& t : m_terrainSystem->GetAllTiles())
-	{
-		TerrainTileConstants tileConstants;
-		tileConstants.TilePosition = t->worldPos;
-		tileConstants.TileSize = t->tileSize;
-		tileConstants.mapSize = m_terrainSystem->m_worldSize;
-		tileConstants.hScale = heightScale;
-		tileConstants.debugMode = m_terrainSystem->colordebug;
-		tileConstants.showborders = m_terrainSystem->showborders;
-		tileConstants.renderHMAP = m_terrainSystem->renderHMAP;
-		currTileCB->CopyData(t->tileIndex, tileConstants);
-		
-		t->NumFramesDirty--;
-	}
+    auto currTileCB = mCurrFrameResource->TerrainCB.get();
+    const int brushCount = (int)std::min<size_t>(mTerrainBrushDabs.size(), TerrainTileConstants::MaxBrushDabs);
+
+    for (auto& t : m_terrainSystem->GetAllTiles())
+    {
+        TerrainTileConstants tileConstants = {};
+        tileConstants.TilePosition = t->worldPos;
+        tileConstants.TileSize = t->tileSize;
+        tileConstants.mapSize = m_terrainSystem->m_worldSize;
+        tileConstants.hScale = heightScale;
+        tileConstants.debugMode = m_terrainSystem->colordebug;
+        tileConstants.showborders = m_terrainSystem->showborders;
+        tileConstants.renderHMAP = m_terrainSystem->renderHMAP;
+        tileConstants.BrushCount = brushCount;
+
+        for (int i = 0; i < brushCount; ++i)
+        {
+            tileConstants.BrushDabs[i] = mTerrainBrushDabs[i];
+        }
+
+        currTileCB->CopyData(t->tileIndex, tileConstants);
+
+        t->NumFramesDirty--;
+    }
 }
 void CGLAB::UpdateLightCBs(const GameTimer& gt)
 {
@@ -769,23 +865,22 @@ void CGLAB::LoadAllTextures()
 	// MEGA COSTYL
 	for (const auto& entry : std::filesystem::directory_iterator("../Textures/textures"))
 	{
-		
 		if (entry.is_regular_file() && entry.path().extension() == ".dds")
 		{
 			std::string filepath = entry.path().string();
 			filepath = filepath.substr(21, filepath.size());
-			filepath = filepath.substr(0, filepath.size()-4);
+			filepath = filepath.substr(0, filepath.size() - 4);
 			filepath = "textures/" + filepath;
 			LoadTexture(filepath);
 		}
 	}
 
-
 	auto tex = std::make_unique<Texture>();
 	tex->Name = "GeneratedHeightMap";
 	tex->Resource = noiseGen.GenerateNoiseTexture(md3dDevice.Get(), mCommandList.Get(), 1024, 1024, tex->UploadHeap);
 	mTextures[tex->Name] = std::move(tex);
-	
+
+	CreateTerrainBrushDeltaTexture();
 }
 
 void CGLAB::LoadTexture(const std::string& name)
@@ -802,6 +897,162 @@ void CGLAB::LoadTexture(const std::string& name)
 	mTextures[name] = std::move(tex);
 }
 
+void CGLAB::CreateTerrainBrushDeltaTexture()
+{
+	mTerrainBrushDeltaData.assign(kTerrainBrushMapSize * kTerrainBrushMapSize, 0.0f);
+
+	auto tex = std::make_unique<Texture>();
+	tex->Name = "TerrainBrushDeltaMap";
+
+	D3D12_RESOURCE_DESC texDesc = {};
+	texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	texDesc.Alignment = 0;
+	texDesc.Width = kTerrainBrushMapSize;
+	texDesc.Height = kTerrainBrushMapSize;
+	texDesc.DepthOrArraySize = 1;
+	texDesc.MipLevels = 1;
+	texDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	texDesc.SampleDesc.Count = 1;
+	texDesc.SampleDesc.Quality = 0;
+	texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+	texDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+	ThrowIfFailed(md3dDevice->CreateCommittedResource(
+		&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT),
+		D3D12_HEAP_FLAG_NONE,
+		&texDesc,
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		nullptr,
+		IID_PPV_ARGS(tex->Resource.GetAddressOf())));
+
+	const UINT64 uploadBufferSize = GetRequiredIntermediateSize(tex->Resource.Get(), 0, 1);
+	ThrowIfFailed(md3dDevice->CreateCommittedResource(
+		&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD),
+		D3D12_HEAP_FLAG_NONE,
+		&CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize),
+		D3D12_RESOURCE_STATE_GENERIC_READ,
+		nullptr,
+		IID_PPV_ARGS(tex->UploadHeap.GetAddressOf())));
+
+	mTerrainBrushDeltaDirty = true;
+	mTerrainBrushDeltaUploadedOnce = false;
+	mTextures[tex->Name] = std::move(tex);
+
+	UploadTerrainBrushDeltaTexture(mCommandList.Get());
+}
+
+void CGLAB::UploadTerrainBrushDeltaTexture(ID3D12GraphicsCommandList* cmdList)
+{
+	auto it = mTextures.find("TerrainBrushDeltaMap");
+	if (it == mTextures.end() || !it->second || !it->second->Resource || !it->second->UploadHeap)
+		return;
+
+	auto* dst = it->second->Resource.Get();
+	auto* upload = it->second->UploadHeap.Get();
+
+	if (mTerrainBrushDeltaUploadedOnce)
+	{
+		cmdList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+			dst,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+			D3D12_RESOURCE_STATE_COPY_DEST));
+	}
+
+	D3D12_SUBRESOURCE_DATA subresourceData = {};
+	subresourceData.pData = mTerrainBrushDeltaData.data();
+	subresourceData.RowPitch = static_cast<LONG_PTR>(kTerrainBrushMapSize * sizeof(float));
+	subresourceData.SlicePitch = subresourceData.RowPitch * static_cast<LONG_PTR>(kTerrainBrushMapSize);
+
+	UpdateSubresources<1>(cmdList, dst, upload, 0, 0, 1, &subresourceData);
+
+	cmdList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+		dst,
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+
+	mTerrainBrushDeltaUploadedOnce = true;
+	mTerrainBrushDeltaDirty = false;
+}
+
+void CGLAB::ClearTerrainBrushEdits()
+{
+	if (mTerrainBrushDeltaData.empty())
+		return;
+
+	std::fill(mTerrainBrushDeltaData.begin(), mTerrainBrushDeltaData.end(), 0.0f);
+	mTerrainBrushDabs.clear();
+	mBrushHasLastPoint = false;
+	mTerrainBrushDeltaDirty = true;
+}
+
+void CGLAB::ApplyTerrainLowerBrush(float worldX, float worldZ, float radius, float strength)
+{
+	if (mTerrainBrushDeltaData.empty() || !m_terrainSystem)
+		return;
+
+	const float worldSize = m_terrainSystem->m_worldSize;
+	if (worldSize <= 0.0f)
+		return;
+
+	const float clampedX = (std::max)(0.0f, (std::min)(worldX, worldSize));
+	const float clampedZ = (std::max)(0.0f, (std::min)(worldZ, worldSize));
+
+	const float uCenter = clampedX / worldSize;
+	const float vCenter = clampedZ / worldSize;
+	const float radiusUV = (std::max)(radius / worldSize, 0.0001f);
+
+	const int size = static_cast<int>(kTerrainBrushMapSize);
+	const int cx = static_cast<int>(uCenter * (size - 1));
+	const int cz = static_cast<int>(vCenter * (size - 1));
+	const int radiusPx = (std::max)(1, static_cast<int>(radiusUV * static_cast<float>(size)));
+
+	const int minX = (std::max)(0, cx - radiusPx);
+	const int maxX = (std::min)(size - 1, cx + radiusPx);
+	const int minZ = (std::max)(0, cz - radiusPx);
+	const int maxZ = (std::min)(size - 1, cz + radiusPx);
+
+	for (int z = minZ; z <= maxZ; ++z)
+	{
+		for (int x = minX; x <= maxX; ++x)
+		{
+			const float u = static_cast<float>(x) / static_cast<float>(size - 1);
+			const float v = static_cast<float>(z) / static_cast<float>(size - 1);
+			const float du = (u - uCenter) / radiusUV;
+			const float dv = (v - vCenter) / radiusUV;
+			const float dist = sqrtf(du * du + dv * dv);
+			if (dist >= 1.0f)
+				continue;
+
+			const float t = 1.0f - dist;
+			const float smoothFalloff = t * t * (3.0f - 2.0f * t);
+			const int idx = z * size + x;
+			mTerrainBrushDeltaData[idx] = (std::max)(-1.0f, mTerrainBrushDeltaData[idx] - strength * smoothFalloff);
+		}
+	}
+
+	mTerrainBrushDeltaDirty = true;
+}
+
+float CGLAB::SampleTerrainHeightAt(float worldX, float worldZ) const
+{
+	if (mTerrainBrushDeltaData.empty() || !m_terrainSystem)
+		return 0.0f;
+
+	const float worldSize = m_terrainSystem->m_worldSize;
+	if (worldSize <= 0.0f)
+		return 0.0f;
+
+	const float u = (std::max)(0.0f, (std::min)(1.0f, worldX / worldSize));
+	const float v = (std::max)(0.0f, (std::min)(1.0f, worldZ / worldSize));
+	const int size = static_cast<int>(kTerrainBrushMapSize);
+	const int x = static_cast<int>(u * (size - 1));
+	const int z = static_cast<int>(v * (size - 1));
+	const int idx = z * size + x;
+	if (idx < 0 || idx >= static_cast<int>(mTerrainBrushDeltaData.size()))
+		return 0.0f;
+
+	return mTerrainBrushDeltaData[idx] * heightScale;
+}
 void CGLAB::BuildRootSignature()
 {
 	CD3DX12_DESCRIPTOR_RANGE diffuseRange;
@@ -856,25 +1107,29 @@ void CGLAB::BuildTerrainRootSignature()
 	diffuseRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1); // Диффузная текстура в регистре t0
 
 	CD3DX12_DESCRIPTOR_RANGE normalRange;
-	normalRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2);  // Нормальная карта в регистре t1
+	normalRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2);  // t2
+
+	CD3DX12_DESCRIPTOR_RANGE brushDeltaRange;
+	brushDeltaRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3); // t3
 
 	// Root parameter can be a table, root descriptor or root constants.
-	CD3DX12_ROOT_PARAMETER slotRootParameter[7];
+	CD3DX12_ROOT_PARAMETER slotRootParameter[8];
 
 	// Perfomance TIP: Order from most frequent to least frequent.
 	slotRootParameter[0].InitAsDescriptorTable(1, &heightRange, D3D12_SHADER_VISIBILITY_ALL);
 	slotRootParameter[1].InitAsDescriptorTable(1, &diffuseRange, D3D12_SHADER_VISIBILITY_ALL);
 	slotRootParameter[2].InitAsDescriptorTable(1, &normalRange, D3D12_SHADER_VISIBILITY_ALL);
+	slotRootParameter[3].InitAsDescriptorTable(1, &brushDeltaRange, D3D12_SHADER_VISIBILITY_ALL);
 
-	slotRootParameter[3].InitAsConstantBufferView(0); // register b0
-	slotRootParameter[4].InitAsConstantBufferView(1); // register b1
-	slotRootParameter[5].InitAsConstantBufferView(2); // register b2
-	slotRootParameter[6].InitAsConstantBufferView(3); // register b3
+	slotRootParameter[4].InitAsConstantBufferView(0); // register b0
+	slotRootParameter[5].InitAsConstantBufferView(1); // register b1
+	slotRootParameter[6].InitAsConstantBufferView(2); // register b2
+	slotRootParameter[7].InitAsConstantBufferView(3); // register b3
 
 	auto staticSamplers = GetStaticSamplers();
 
 	// A root signature is an array of root parameters.
-	CD3DX12_ROOT_SIGNATURE_DESC rootSigDesc(7, slotRootParameter,
+	CD3DX12_ROOT_SIGNATURE_DESC rootSigDesc(8, slotRootParameter,
 		(UINT)staticSamplers.size(), staticSamplers.data(),
 		D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
 
@@ -1164,20 +1419,30 @@ void CGLAB::BuildDescriptorHeaps()
 	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 	srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 	srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-	int offset = 0;
-	for (const auto& tex : mTextures) {
-		auto text = tex.second->Resource;
+		int offset = 0;
+	std::vector<std::string> textureNames;
+	textureNames.reserve(mTextures.size());
+	for (const auto& texPair : mTextures)
+	{
+		textureNames.push_back(texPair.first);
+	}
+	std::sort(textureNames.begin(), textureNames.end());
+
+	for (const auto& texName : textureNames)
+	{
+		auto text = mTextures[texName]->Resource;
 		if (!text)
 			continue;
 		DXGI_FORMAT format = text->GetDesc().Format;
-		if (format == DXGI_FORMAT_UNKNOWN) {
+		if (format == DXGI_FORMAT_UNKNOWN)
+		{
 			abort();
 		}
 		srvDesc.Format = text->GetDesc().Format;
 		srvDesc.Texture2D.MipLevels = text->GetDesc().MipLevels;
 		md3dDevice->CreateShaderResourceView(text.Get(), &srvDesc, hDescriptor);
 		hDescriptor.Offset(1, mCbvSrvDescriptorSize);
-		TexOffsets[tex.first] = offset;
+		TexOffsets[texName] = offset;
 		offset++;
 	}
 	srvDesc.Texture2D.MipLevels = 1;
@@ -1216,6 +1481,11 @@ void CGLAB::BuildDescriptorHeaps()
 	}
 	
 
+
+	if (TexOffsets.find("TerrainBrushDeltaMap") != TexOffsets.end())
+	{
+		mTerrainBrushDeltaSrvIndex = TexOffsets["TerrainBrushDeltaMap"];
+	}
 
 	HRESULT hr = md3dDevice->GetDeviceRemovedReason();
 	if (FAILED(hr))
@@ -1938,6 +2208,11 @@ void CGLAB::DeferredDraw(const GameTimer& gt)
 	auto cmdListAlloc = mCurrFrameResource->CmdListAlloc;
 	ThrowIfFailed(cmdListAlloc->Reset());
 	ThrowIfFailed(mCommandList->Reset(cmdListAlloc.Get(), nullptr));
+
+	if (mTerrainBrushDeltaDirty)
+	{
+		UploadTerrainBrushDeltaTexture(mCommandList.Get());
+	}
 	// draw shadow maps 
 	DrawSceneToShadowMap();
 
@@ -1998,7 +2273,7 @@ void CGLAB::DeferredDraw(const GameTimer& gt)
 		else
 			mCommandList->SetPipelineState(mPSOs["terrain"].Get());
 		mCommandList->SetGraphicsRootSignature(mTerrainRootSignature.Get());
-		mCommandList->SetGraphicsRootConstantBufferView(4, passCB->GetGPUVirtualAddress());
+		mCommandList->SetGraphicsRootConstantBufferView(5, passCB->GetGPUVirtualAddress());
 		DrawTilesRenderItems(mCommandList.Get(), m_visibleTerrainTiles,m_terrainSystem->m_hmapIndex);
 	}
 
@@ -2188,13 +2463,24 @@ void CGLAB::DrawTilesRenderItems(ID3D12GraphicsCommandList* cmdList, std::vector
 		normalHandle.Offset(ri->Mat->NormalSrvHeapIndex, mCbvSrvDescriptorSize);
 		cmdList->SetGraphicsRootDescriptorTable(2, normalHandle);
 
+		if (mTerrainBrushDeltaSrvIndex >= 0)
+		{
+			CD3DX12_GPU_DESCRIPTOR_HANDLE brushDeltaHandle(mSrvDescriptorHeap->GetGPUDescriptorHandleForHeapStart());
+			brushDeltaHandle.Offset(mTerrainBrushDeltaSrvIndex, mCbvSrvDescriptorSize);
+			cmdList->SetGraphicsRootDescriptorTable(3, brushDeltaHandle);
+		}
+		else
+		{
+			cmdList->SetGraphicsRootDescriptorTable(3, heightHandle);
+		}
+
 		D3D12_GPU_VIRTUAL_ADDRESS objCBAddress = objectCB->GetGPUVirtualAddress() + ri->ObjCBIndex * objCBByteSize;
 		D3D12_GPU_VIRTUAL_ADDRESS matCBAddress = matCB->GetGPUVirtualAddress() + ri->Mat->MatCBIndex * matCBByteSize;
 
-		cmdList->SetGraphicsRootConstantBufferView(3, objCBAddress);
-		cmdList->SetGraphicsRootConstantBufferView(5, matCBAddress);
+		cmdList->SetGraphicsRootConstantBufferView(4, objCBAddress);
+		cmdList->SetGraphicsRootConstantBufferView(6, matCBAddress);
 		auto terrCB = mCurrFrameResource->TerrainCB->Resource();
-		mCommandList->SetGraphicsRootConstantBufferView(6, terrCB->GetGPUVirtualAddress() + t->tileIndex * terrCBByteSize);
+		cmdList->SetGraphicsRootConstantBufferView(7, terrCB->GetGPUVirtualAddress() + t->tileIndex * terrCBByteSize);
 		cmdList->DrawIndexedInstanced(ri->IndexCount, 1, ri->StartIndexLocation, ri->BaseVertexLocation, 0);
 	}
 	
@@ -2269,3 +2555,27 @@ std::array<const CD3DX12_STATIC_SAMPLER_DESC, 7> CGLAB::GetStaticSamplers()
 		shadowSampler // Add the new sampler
 	};
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

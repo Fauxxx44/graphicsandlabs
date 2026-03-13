@@ -39,6 +39,7 @@ private:
 	virtual void MoveBackFwd(float step)override;
 	virtual void MoveLeftRight(float step)override;
 	virtual void MoveUpDown(float step)override;
+	bool ScreenPointToGround(int sx, int sy, DirectX::XMFLOAT3& outPoint) const;
 	void ImguiInit();
 	void OnKeyPressed(const GameTimer& gt, WPARAM key) override;
 	void OnKeyReleased(const GameTimer& gt, WPARAM key) override;
@@ -164,6 +165,12 @@ private:
 	float heightScale = 100;
 	ComPtr<ID3D12Resource> m_generatedHeightMap;
 	NoiseGenerator noiseGen;
+	std::vector<DirectX::XMFLOAT4> mTerrainBrushDabs;
+	float mTerrainBrushRadius = 35.0f;
+	float mTerrainBrushStrength = 0.02f;
+	float mTerrainBrushSpacing = 8.0f;
+	bool mBrushHasLastPoint = false;
+	DirectX::XMFLOAT2 mBrushLastPoint = { 0.0f, 0.0f };
 	// Ìועמהû
 	void GenerateTileGeometry(const XMFLOAT3& worldPos, float tileSize, int lodLevel, std::vector<Vertex>& vertices, std::vector<std::uint32_t>& indices);
 	void BuildTerrainGeometry();
